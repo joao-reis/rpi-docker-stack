@@ -70,7 +70,7 @@ cd rpi-docker-stack
 cd pihole
 cp .env.example .env
 # Edit .env with your settings
-nano .env
+vim .env
 ```
 
 ### 3. Start Pi-hole stack
@@ -86,7 +86,7 @@ docker compose up -d
 cd webserver
 cp .env.example .env
 # Add your Cloudflare tunnel token
-nano .env
+vim .env
 ```
 
 ### 5. Start Webserver stack
