@@ -1,0 +1,33 @@
+services:
+  unbound:
+    image: mvance/unbound-rpi:latest
+    container_name: unbound
+    restart: unless-stopped
+    hostname: unbound
+    volumes:
+      - ./unbound:/opt/unbound/etc/unbound/
+    ports:
+      - "5335:5335/tcp"
+      - "5335:5335/udp"
+    networks:
+      - pihole_net
+
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    restart: unless-stopped
+    hostname: pihole
+    depends_on:
+      - unbound
+    network_mode: host
+    env_file:
+      - .env
+    volumes:
+      - ./data/etc-pihole:/etc/pihole
+      - ./data/etc-dnsmasq.d:/etc/dnsmasq.d
+    cap_add:
+      - NET_ADMIN
+
+networks:
+  pihole_net:
+    driver: bridge

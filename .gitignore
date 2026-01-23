@@ -1,0 +1,14 @@
+# Environment files with secrets
+.env
+pihole/.env
+webserver/.env
+
+# Pi-hole data (contains local config)
+pihole/data/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
