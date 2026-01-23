@@ -8,11 +8,9 @@ services:
       - ./www:/usr/share/nginx/html:ro
       - ./conf:/etc/nginx/conf.d:ro
     restart: always
-
-  cloudflared:
-    container_name: cloudflared
-    image: cloudflare/cloudflared:latest
-    restart: always
-    command: tunnel --no-autoupdate run
-    env_file:
-      - .env
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

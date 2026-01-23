@@ -1,45 +1,71 @@
 # Raspberry Pi Docker Stack
 
-A complete Docker setup for running Pi-hole with Unbound (recursive DNS) and Nginx with Cloudflare Tunnel on a Raspberry Pi.
+A complete Docker setup for running Pi-hole with Unbound (recursive DNS), Nginx, and Cloudflare Tunnel as separate services on a Raspberry Pi.
 
 ## Architecture
 
 ```
-                              Internet
-                                 |
-                                 v
-                +------------------------------------+
-                |         Cloudflare Tunnel          |
-                |      (exposes nginx via domain)    |
-                +------------------------------------+
-                                 |
-                                 v
-+------------------------------------------------------------+
-|  Raspberry Pi                                              |
-|                                                            |
-|  +------------------------+    +------------------------+  |
-|  | webserver/             |    | pihole/                |  |
-|  |                        |    |                        |  |
-|  |  +------------------+  |    |  +------------------+  |  |
-|  |  |     nginx        |  |    |  |     pihole       |  |  |
-|  |  |   Port: 8080     |  |    |  |  Port: 53 (DNS)  |  |  |
-|  |  +------------------+  |    |  |  Port: 67 (DHCP) |  |  |
-|  |                        |    |  |  Port: 80/443    |  |  |
-|  |  +------------------+  |    |  +--------+---------+  |  |
-|  |  |  cloudflared     |  |    |           |            |  |
-|  |  |  (tunnel to CF)  |  |    |           v            |  |
-|  |  +------------------+  |    |  +------------------+  |  |
-|  |                        |    |  |    unbound       |  |  |
-|  +------------------------+    |  |  Port: 5335      |  |  |
-|                                |  | (recursive DNS)  |  |  |
-|                                |  +------------------+  |  |
-|                                +------------------------+  |
-+------------------------------------------------------------+
-                                 |
-                                 v
-                      +-------------------+
-                      |    LAN Devices    |
-                      +-------------------+
+                                 Internet
+                                    │
+                                    ▼
+                     ┌──────────────────────────┐
+                     │    Cloudflare Network    │
+                     │  (SSL/TLS termination)   │
+                     └──────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│  Raspberry Pi                                                       │
+│                                                                     │
+│  ┌───────────────────────────────────────────────────────────────┐  │
+│  │  cloudflared/ (host network mode)                             │  │
+│  │  Routes external traffic to local services                    │  │
+│  │                                                               │  │
+│  │    web.domain.com  ───► localhost:8080 (nginx)                │  │
+│  │    app.domain.com  ───► localhost:xxxx (other services)       │  │
+│  └───────────────────────────────────────────────────────────────┘  │
+│                                                                     │
+│  ┌────────────────────────┐    ┌────────────────────────────────┐   │
+│  │  webserver/            │    │  pihole/ (host network)        │   │
+│  │                        │    │                                │   │
+│  │  ┌──────────────────┐  │    │  ┌────────────────────────┐    │   │
+│  │  │      nginx       │  │    │  │       pihole           │    │   │
+│  │  │    Port: 8080    │  │    │  │  DNS:  53 (UDP/TCP)    │    │   │
+│  │  └──────────────────┘  │    │  │  DHCP: 67 (UDP)        │    │   │
+│  │                        │    │  │  Web:  80/443          │    │   │
+│  └────────────────────────┘    │  └───────────┬────────────┘    │   │
+│                                │              │                 │   │
+│                                │              ▼                 │   │
+│                                │  ┌────────────────────────┐    │   │
+│                                │  │       unbound          │    │   │
+│                                │  │  Recursive DNS: 5335   │    │   │
+│                                │  │  (no third-party DNS)  │    │   │
+│                                │  └────────────────────────┘    │   │
+│                                └────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+                         ┌───────────────────┐
+                         │    LAN Devices    │
+                         │   (DNS & DHCP)    │
+                         └───────────────────┘
+```
+
+### Directory Structure
+
+```
+rpi-docker-stack/
+├── cloudflared/          # Cloudflare Tunnel (exposes services to internet)
+│   ├── docker-compose.yml
+│   └── .env
+├── pihole/               # Pi-hole + Unbound (DNS & DHCP)
+│   ├── docker-compose.yml
+│   ├── .env
+│   └── unbound/
+└── webserver/            # Nginx (static web hosting)
+    ├── docker-compose.yml
+    ├── conf/
+    └── www/
 ```
 
 ## Features
@@ -47,7 +73,7 @@ A complete Docker setup for running Pi-hole with Unbound (recursive DNS) and Ngi
 - **Pi-hole**: Network-wide ad blocking with DNS and DHCP server
 - **Unbound**: Recursive DNS resolver (no third-party DNS providers)
 - **Nginx**: Web server for hosting static sites
-- **Cloudflare Tunnel**: Secure exposure of nginx to the internet (without port forwarding)
+- **Cloudflare Tunnel**: Standalone tunnel service that can expose any local service to the internet (without port forwarding)
 
 ## Prerequisites
 
@@ -80,16 +106,30 @@ cd pihole
 docker compose up -d
 ```
 
-### 4. Configure Webserver (Optional)
+### 4. Configure Cloudflare Tunnel (Optional)
 
 ```bash
-cd webserver
+cd cloudflared
 cp .env.example .env
 # Add your Cloudflare tunnel token
 vim .env
 ```
 
-### 5. Start Webserver stack
+### 5. Start Cloudflare Tunnel
+
+```bash
+cd cloudflared
+docker compose up -d
+```
+
+### 6. Configure Webserver (Optional)
+
+```bash
+cd webserver
+# No .env needed - just static files
+```
+
+### 7. Start Webserver stack
 
 ```bash
 cd webserver
@@ -111,13 +151,17 @@ Edit `pihole/.env` to customize:
 | `DHCP_ROUTER` | Gateway IP | `192.168.1.1` |
 | `INTERFACE` | Network interface | `eth0` |
 
-### Webserver
+### Cloudflare Tunnel
 
-Edit `webserver/.env`:
+Edit `cloudflared/.env`:
 
 | Variable | Description |
 |----------|-------------|
 | `TUNNEL_TOKEN` | Cloudflare tunnel token (from Zero Trust dashboard) |
+
+### Webserver
+
+No configuration needed. Just add static files to `webserver/www/`.
 
 ## Access
 
@@ -148,6 +192,19 @@ docker exec pihole pihole -g
 docker exec pihole pihole setpassword 'newpassword'
 ```
 
+### Cloudflare Tunnel
+
+```bash
+# Start
+cd cloudflared && docker compose up -d
+
+# Stop
+cd cloudflared && docker compose down
+
+# View logs
+docker logs -f cloudflared
+```
+
 ### Webserver
 
 ```bash
@@ -159,7 +216,6 @@ cd webserver && docker compose down
 
 # View logs
 docker logs -f nginx
-docker logs -f cloudflared
 ```
 
 ## Updating
@@ -174,7 +230,7 @@ docker compose up -d
 
 ## Security Notes
 
-1. **Cloudflare tunnel only exposes nginx** - Pi-hole is never exposed to the internet
+1. **Cloudflare tunnel only exposes what you configure** - Services must be explicitly added in Zero Trust dashboard
 2. **Pi-hole uses host network** - Required for DHCP to work properly
 3. **Change default password** - Always change the default Pi-hole password
 
@@ -209,7 +265,7 @@ docker exec pihole pihole status
 # Check cloudflared logs
 docker logs cloudflared
 
-# Verify tunnel token is correct in .env
+# Verify tunnel token is correct in cloudflared/.env
 ```
 
 ## License
