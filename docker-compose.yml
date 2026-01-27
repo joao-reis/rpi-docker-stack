@@ -1,0 +1,95 @@
+# Raspberry Pi Docker Stack - Unified Compose File
+# Clone and run: docker compose up -d
+#
+# Prerequisites:
+# 1. Copy .env.example to .env and fill in your values
+# 2. Create required directories (see README.md)
+
+services:
+  # ===================
+  # DNS Services
+  # ===================
+  unbound:
+    image: mvance/unbound-rpi:latest
+    container_name: unbound
+    restart: unless-stopped
+    hostname: unbound
+    volumes:
+      - ./pihole/unbound:/opt/unbound/etc/unbound/
+    ports:
+      - "5335:5335/tcp"
+      - "5335:5335/udp"
+    networks:
+      - pihole_net
+    healthcheck:
+      test: ["CMD", "drill", "@127.0.0.1", "-p", "5335", "cloudflare.com"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    restart: unless-stopped
+    hostname: pihole
+    depends_on:
+      - unbound
+    network_mode: host
+    env_file:
+      - ./pihole/.env
+    volumes:
+      - ./pihole/data/etc-pihole:/etc/pihole
+      - ./pihole/data/etc-dnsmasq.d:/etc/dnsmasq.d
+    cap_add:
+      - NET_ADMIN
+
+  # ===================
+  # Cloudflare Tunnel
+  # ===================
+  cloudflared:
+    container_name: cloudflared
+    image: cloudflare/cloudflared:latest
+    restart: always
+    network_mode: host
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    env_file:
+      - ./cloudflared/.env
+
+  # ===================
+  # Web Server
+  # ===================
+  nginx:
+    container_name: nginx
+    image: nginx:latest
+    ports:
+      - 8080:80
+    volumes:
+      - ./webserver/www:/usr/share/nginx/html:ro
+      - ./webserver/conf:/etc/nginx/conf.d:ro
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ===================
+  # Monitoring
+  # ===================
+  glances:
+    image: nicolargo/glances:latest
+    container_name: glances
+    pid: host
+    ports:
+      - 61208:61208
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - GLANCES_OPT=-w --time 10
+    restart: unless-stopped
+
+networks:
+  pihole_net:
+    driver: bridge
