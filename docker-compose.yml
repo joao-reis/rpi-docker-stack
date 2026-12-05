@@ -1,26 +1,19 @@
-# Raspberry Pi Docker Stack - Unified Compose File
-# Clone and run: docker compose up -d
-#
-# Prerequisites:
-# 1. Copy .env.example to .env and fill in your values
-# 2. Create required directories (see README.md)
+# Single source of truth for the homelab services.
+# Run from the repository root: docker compose up -d <service...>
 
 services:
-  # ===================
-  # DNS Services
-  # ===================
   unbound:
     image: mvance/unbound-rpi:latest
     container_name: unbound
-    restart: unless-stopped
     hostname: unbound
+    restart: unless-stopped
     volumes:
-      - ./pihole/unbound:/opt/unbound/etc/unbound/
+      - ./pihole/unbound:/opt/unbound/etc/unbound:ro
     ports:
       - "5335:5335/tcp"
       - "5335:5335/udp"
     networks:
-      - pihole_net
+      - dns_net
     healthcheck:
       test: ["CMD", "drill", "@127.0.0.1", "-p", "5335", "cloudflare.com"]
       interval: 30s
@@ -31,65 +24,51 @@ services:
   pihole:
     image: pihole/pihole:latest
     container_name: pihole
-    restart: unless-stopped
     hostname: pihole
+    restart: unless-stopped
     depends_on:
-      - unbound
+      unbound:
+        condition: service_healthy
     network_mode: host
     env_file:
-      - ./pihole/.env
+      - ./.env
     volumes:
       - ./pihole/data/etc-pihole:/etc/pihole
       - ./pihole/data/etc-dnsmasq.d:/etc/dnsmasq.d
     cap_add:
       - NET_ADMIN
 
-  # ===================
-  # Cloudflare Tunnel
-  # ===================
   cloudflared:
-    container_name: cloudflared
     image: cloudflare/cloudflared:latest
-    restart: always
+    container_name: cloudflared
+    restart: unless-stopped
     network_mode: host
-    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN:-}
     env_file:
-      - ./cloudflared/.env
+      - ./.env
 
-  # ===================
-  # Web Server
-  # ===================
   nginx:
+    image: nginx:stable-alpine
     container_name: nginx
-    image: nginx:latest
+    restart: unless-stopped
     ports:
-      - 8080:80
+      - "8080:80"
     volumes:
       - ./webserver/www:/usr/share/nginx/html:ro
       - ./webserver/conf:/etc/nginx/conf.d:ro
-    restart: always
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:80"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
 
-  # ===================
-  # Monitoring
-  # ===================
   glances:
     image: nicolargo/glances:latest
     container_name: glances
+    restart: unless-stopped
     pid: host
     ports:
-      - 61208:61208
+      - "61208:61208"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
-      - GLANCES_OPT=-w --time 10
-    restart: unless-stopped
+      GLANCES_OPT: "-w --time 10"
 
 networks:
-  pihole_net:
+  dns_net:
     driver: bridge
