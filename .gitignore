@@ -1,14 +1,20 @@
-# Environment files with secrets
+# Secrets and local environment
 .env
-pihole/.env
-webserver/.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 
-# Pi-hole data (contains local config)
+# Pi-hole runtime data
 pihole/data/
 
-# Logs
+# Logs and temporary files
 *.log
+*.tmp
 
-# OS files
+# OS / editor files
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
