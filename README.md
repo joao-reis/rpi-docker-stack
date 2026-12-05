@@ -1,89 +1,115 @@
 # Raspberry Pi Docker Stack
 
-Docker setup for Pi-hole + Unbound, Nginx, Cloudflare Tunnel, and Glances on Raspberry Pi.
+A small, modular Docker Compose stack for common Raspberry Pi homelab services. The repository is intended to be reproducible and safe to manage remotely: Compose is the source of truth, and the installer only starts services selected by the operator.
 
-## Quick Start
+## Included services
+
+| Service | Purpose | Default endpoint |
+|---|---|---|
+| Pi-hole | DNS filtering and DHCP (host networking) | `http://<pi-ip>/admin` |
+| Unbound | Recursive DNS resolver used by Pi-hole | `127.0.0.1:5335` on the host |
+| Cloudflared | Cloudflare Tunnel connector | Outbound connection |
+| Nginx | Static web server | `http://<pi-ip>:8080` |
+| Glances | Host/container monitoring | `http://<pi-ip>:61208` |
+
+OpenClaw and Tailscale are not provisioned by this baseline yet. Their current deployment, persistent data paths, authentication method, and network boundaries must be mapped before migrating them into this repository. In particular, Tailscale must remain independently restartable and must not share OpenClaw's network namespace.
+
+## Requirements
+
+- Raspberry Pi OS / Debian-based Linux on ARM64 (or another Docker-supported Linux host).
+- Docker Engine and the Docker Compose v2 plugin (`docker compose`).
+- Git.
+- Ports 53 and 80 available on the host if you select Pi-hole. Pi-hole uses host networking.
+
+## Guided installation
 
 ```bash
 git clone https://github.com/joao-reis/rpi-docker-stack.git
 cd rpi-docker-stack
-
-# Configure environment files
-cp .env.example pihole/.env && cp .env.example cloudflared/.env
-# Edit .env files with your values
-
-# Create directories and start all services
-mkdir -p pihole/data/etc-pihole pihole/data/etc-dnsmasq.d
-docker compose up -d
+cp .env.example .env
+nano .env
+chmod +x scripts/install.sh
+./scripts/install.sh
 ```
 
-## Services
+The installer offers the available services and starts only the selected ones. Selecting Pi-hole also starts Unbound through `depends_on`. The installer does not install Docker, change host networking, configure the router, or modify services outside this Compose project.
 
-| Service | Port | Description |
-|---------|------|-------------|
-| **Pi-hole** | 53, 80 | Ad blocking DNS + DHCP |
-| **Unbound** | 5335 | Recursive DNS (no 3rd party) |
-| **Nginx** | 8080 | Static web server |
-| **Cloudflared** | - | Tunnel to expose services |
-| **Glances** | 61208 | System monitoring |
+Before selecting Pi-hole, set a unique `WEBPASSWORD` in `.env`. Before selecting Cloudflared, set `TUNNEL_TOKEN` from the Cloudflare Zero Trust dashboard. Never commit `.env` or paste tokens into issues/PRs.
 
-## Structure
+## Manual management
 
-```
-rpi-docker-stack/
-├── docker-compose.yml    # Unified (start all at once)
-├── pihole/               # Pi-hole + Unbound
-├── cloudflared/          # Cloudflare Tunnel
-├── webserver/            # Nginx
-└── glances/              # Monitoring
-```
-
-## Configuration
-
-### Pi-hole (`pihole/.env`)
-```env
-TZ=Europe/Lisbon
-WEBPASSWORD=changeme
-PIHOLE_DNS_=127.0.0.1#5335
-```
-
-### Cloudflare Tunnel (`cloudflared/.env`)
-```env
-TUNNEL_TOKEN=your_token_from_zero_trust_dashboard
-```
-
-### Webserver
-Just add files to `webserver/www/`
-
-## Commands
+Run all commands from the repository root. You can start, stop, update, and inspect each service independently:
 
 ```bash
-# Start/stop all
-docker compose up -d
-docker compose down
+# Start individual services (Pi-hole automatically starts Unbound)
+docker compose up -d nginx
+docker compose up -d pihole
+docker compose up -d cloudflared
+docker compose up -d glances
 
-# Start/stop individual service
-cd pihole && docker compose up -d
-cd cloudflared && docker compose up -d
+# Inspect status and logs
+docker compose ps
+docker compose logs -f pihole
+docker compose logs -f unbound
 
-# Logs
-docker logs -f pihole
-docker logs -f cloudflared
+# Stop one service
+docker compose stop nginx
 
-# Pi-hole specific
-docker exec pihole pihole -g              # Update blocklists
-docker exec pihole pihole setpassword 'x' # Change password
+# Restart one service
+docker compose restart cloudflared
+
+# Pull updated images, then recreate selected services
+docker compose pull nginx
+docker compose up -d nginx
 ```
+
+To stop the whole stack:
+
+```bash
+docker compose down
+```
+
+`docker compose down` removes containers and the project network; bind-mounted service data remains on disk.
+
+## Repository layout
+
+```text
+.
+├── docker-compose.yml       # Single source of truth for all Compose services
+├── .env.example             # Safe template; copy to the ignored .env file
+├── scripts/
+│   └── install.sh           # Guided service selection
+├── pihole/
+│   ├── unbound/             # Unbound configuration
+│   └── data/                # Runtime data (ignored by Git)
+└── webserver/
+    ├── conf/                # Nginx virtual-host configuration
+    └── www/                 # Static website files
+```
+
+## Operational notes
+
+- Pi-hole runs with `network_mode: host` because it provides DNS/DHCP on the host network. Check for existing DNS/DHCP services and port conflicts before enabling it.
+- Unbound is a dependency of Pi-hole and listens on host port `5335`.
+- Cloudflared uses the token from the root `.env`; Compose interpolation and container environment are both configured from that same file.
+- Persistent data is stored in bind mounts under this repository. Back up `pihole/data`, `.env`, and any custom Nginx configuration separately and securely.
+- Image tags are intentionally visible in `docker-compose.yml`; review upstream release notes before changing versions.
+- Do not expose Docker's API socket over TCP. Glances receives the socket read-only, but Docker socket access still provides sensitive host visibility.
 
 ## Troubleshooting
 
 ```bash
-# Test DNS
-dig @127.0.0.1 -p 5335 google.com
-docker exec pihole pihole status
+# Validate the Compose model without starting containers
+docker compose config --quiet
 
-# Check tunnel
-docker logs cloudflared
+# Pi-hole / DNS status
+docker compose ps
+docker compose logs --tail=100 pihole unbound
+
+dig @127.0.0.1 -p 5335 cloudflare.com
+
+# Cloudflare Tunnel
+docker compose logs --tail=100 cloudflared
 ```
 
 ## License
